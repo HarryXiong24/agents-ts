@@ -1,0 +1,7 @@
+node_modules/
+package-lock.json
+.exp/
+src/agent-apps/*/data/
+# Model-visible Markdown stays byte-for-byte identical to the Python apps.
+src/agent-apps/*/agent/prompt-templates/
+src/agent-apps/*/skills/

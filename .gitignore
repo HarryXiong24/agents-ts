@@ -1,0 +1,9 @@
+node_modules/
+.exp/
+*.log
+# Each application keeps its own secrets, MCP servers and data next to its code.
+src/agent-apps/*/data/
+src/agent-apps/*/.env
+src/agent-apps/*/.env.*
+!src/agent-apps/*/.env.example
+src/agent-apps/*/mcp.json
