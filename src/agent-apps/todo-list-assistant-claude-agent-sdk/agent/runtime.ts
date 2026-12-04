@@ -18,7 +18,8 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 
 import { claudeHome, workspace, type AppConfig } from "../config/index.js";
-import type { ModelBridge } from "./model.js";
+import { AsyncQueue } from "../utils/async-queue.js";
+import type { ModelBridge } from "./model/index.js";
 import { SYSTEM_PROMPT } from "./prompts.js";
 import { SERVER_NAME, toolNames } from "./tools/index.js";
 
@@ -26,7 +27,7 @@ import { SERVER_NAME, toolNames } from "./tools/index.js";
  * Environment for the Claude Code subprocess. In the TypeScript SDK, `env`
  * replaces the inherited environment, so it starts from process.env.
  */
-export function claudeEnv(config: AppConfig, bridge: ModelBridge): Options["env"] {
+function claudeEnv(config: AppConfig, bridge: ModelBridge): Options["env"] {
   return {
     ...process.env,
     // Model traffic goes to the local Groq bridge with its per-run token.
@@ -84,29 +85,18 @@ export class TurnFailed extends Error {
 /**
  * One long-lived Claude Code process for the whole chat.
  *
- * The prompt is an async iterable: each console input is pushed as one user
- * message, so Claude Code keeps the conversation history between inputs.
+ * The prompt is a queue of user messages. Claude Code reads one message at a
+ * time and waits while the queue is empty, so the same process keeps the
+ * conversation history between inputs.
  */
 export class ClaudeSession {
-  private readonly inbox: SDKUserMessage[] = [];
-  private wake: (() => void) | null = null;
-  private closed = false;
+  /** Console inputs on their way to Claude Code (the input stream). */
+  private readonly inbox = new AsyncQueue<SDKUserMessage>();
+  /** Everything Claude Code sends back (the output stream). */
   private readonly messages: Query;
 
   constructor(options: Options) {
-    this.messages = query({ prompt: this.input(), options });
-  }
-
-  /** Yield user messages as the console provides them; end when closed. */
-  private async *input(): AsyncGenerator<SDKUserMessage> {
-    while (!this.closed) {
-      const next = this.inbox.shift();
-      if (next) {
-        yield next;
-      } else {
-        await new Promise<void>((resolve) => (this.wake = resolve));
-      }
-    }
+    this.messages = query({ prompt: this.inbox, options });
   }
 
   /** Send one input and read SDK messages until its result message. */
@@ -116,7 +106,8 @@ export class ClaudeSession {
       message: { role: "user", content: text },
       parent_tool_use_id: null,
     });
-    this.wake?.();
+    // next() rather than for await: leaving a for await loop would end the
+    // query and its process, and the next input needs the same stream.
     for (;;) {
       const { value, done } = await this.messages.next();
       if (done) {
@@ -134,8 +125,8 @@ export class ClaudeSession {
    * files. Only a process that does not exit in time is stopped.
    */
   async close(graceMs = 5_000): Promise<void> {
-    this.closed = true;
-    this.wake?.();
+    // Ending the queue ends the prompt, so the SDK closes Claude Code's input.
+    this.inbox.end();
     const drained = (async () => {
       while (!(await this.messages.next()).done) {
         // Discard messages that arrive after the last input.

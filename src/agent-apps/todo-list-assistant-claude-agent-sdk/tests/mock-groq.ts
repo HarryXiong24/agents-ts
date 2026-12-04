@@ -8,7 +8,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import type { ChatCompletion, ChatCompletionRequest } from "../agent/model.js";
+import type { ChatCompletion, ChatCompletionRequest } from "../agent/model/types.js";
 
 /** Decide the next reply: a tool call, plain text, or an HTTP error. */
 export type Reply =
@@ -16,7 +16,7 @@ export type Reply =
   | { call: { name: string; arguments: Record<string, unknown> } }
   | { status: number; message: string; retryAfter?: string };
 
-export interface MockGroq {
+interface MockGroq {
   readonly baseUrl: string;
   readonly requests: { body: ChatCompletionRequest; authorization: string | undefined }[];
   close(): Promise<void>;

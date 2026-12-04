@@ -5,7 +5,7 @@ import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { textResult } from "./result.js";
 
 /** Format the computer's local time as YYYY-MM-DD HH:MM:SS. */
-export function formatLocalTime(now: Date = new Date()): string {
+function formatLocalTime(now: Date = new Date()): string {
   const pad = (value: number) => String(value).padStart(2, "0");
   return (
     `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ` +

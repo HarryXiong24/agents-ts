@@ -12,7 +12,7 @@ import { getCurrentTimeTool } from "./time.js";
 export const SERVER_NAME = "todo";
 
 /** All local tools. Adding one here does not change anything else. */
-export const TOOLS = [getCurrentTimeTool, calculateTool];
+const TOOLS = [getCurrentTimeTool, calculateTool];
 
 /** The model-facing names Claude Code uses for the local tools. */
 export function toolNames(): string[] {
@@ -27,6 +27,3 @@ export function toolNames(): string[] {
 export function createToolServer(): McpSdkServerConfigWithInstance {
   return createSdkMcpServer({ name: SERVER_NAME, version: "0.1.0", tools: TOOLS });
 }
-
-export { calculate } from "./calculator.js";
-export { formatLocalTime } from "./time.js";

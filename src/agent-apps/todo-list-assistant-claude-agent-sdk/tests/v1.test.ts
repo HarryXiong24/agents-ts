@@ -6,17 +6,16 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import {
-  startModelBridge,
-  toAnthropicMessage,
-  toChatCompletion,
-  toServerSentEvents,
-  type AnthropicRequest,
-} from "../agent/model.js";
-import { buildOptions } from "../agent/runtime.js";
-import { calculate, createToolServer, formatLocalTime, toolNames } from "../agent/tools/index.js";
+import { startModelBridge } from "../agent/model/index.js";
+import { toServerSentEvents } from "../agent/model/sse.js";
+import { toAnthropicMessage, toChatCompletion } from "../agent/model/translate.js";
+import type { AnthropicRequest } from "../agent/model/types.js";
+import { buildOptions, type ClaudeSession } from "../agent/runtime.js";
+import { calculateTool } from "../agent/tools/calculator.js";
+import { createToolServer, toolNames } from "../agent/tools/index.js";
+import { getCurrentTimeTool } from "../agent/tools/time.js";
 import { loadConfig, type AppConfig, type ModelConfig } from "../config/index.js";
-import { chat, type ChatSession } from "../console.js";
+import { chat } from "../console.js";
 import { InputClosedError, type Terminal } from "../terminal.js";
 import { startMockGroq } from "./mock-groq.js";
 
@@ -44,17 +43,35 @@ const MODEL: ModelConfig = {
 };
 
 describe("local tools", () => {
-  it("calculates and returns input errors as messages", () => {
-    expect(calculate(45, 7, "multiply")).toBe(315);
-    expect(calculate(315, 60, "divide")).toBe(5.25);
-    expect(calculate(1, 0, "divide")).toBe("The divisor must not be zero.");
-    expect(calculate(Number.MAX_VALUE, 10, "multiply")).toBe(
-      "The result is outside the supported numeric range.",
-    );
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
-  it("formats local time and serves both tools in process", () => {
-    expect(formatLocalTime(new Date(2026, 10, 4, 9, 5, 7))).toBe("2026-11-04 09:05:07");
+  it("calculates and returns input errors as failed tool results", async () => {
+    const calculate = (a: number, b: number, operation: "multiply" | "divide") =>
+      calculateTool.handler({ a, b, operation }, {});
+    expect(await calculate(45, 7, "multiply")).toEqual({
+      content: [{ type: "text", text: "315" }],
+    });
+    expect(await calculate(315, 60, "divide")).toEqual({
+      content: [{ type: "text", text: "5.25" }],
+    });
+    expect(await calculate(1, 0, "divide")).toEqual({
+      content: [{ type: "text", text: "The divisor must not be zero." }],
+      isError: true,
+    });
+    expect(await calculate(Number.MAX_VALUE, 10, "multiply")).toEqual({
+      content: [{ type: "text", text: "The result is outside the supported numeric range." }],
+      isError: true,
+    });
+  });
+
+  it("formats local time and serves both tools in process", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 10, 4, 9, 5, 7));
+    expect(await getCurrentTimeTool.handler({}, {})).toEqual({
+      content: [{ type: "text", text: "2026-11-04 09:05:07" }],
+    });
     expect(createToolServer()).toMatchObject({ type: "sdk", name: "todo" });
     expect(toolNames()).toEqual(["mcp__todo__get_current_time", "mcp__todo__calculate"]);
   });
@@ -256,7 +273,7 @@ describe("Anthropic <-> Groq translation", () => {
 describe("console", () => {
   it("sends each new input once and stops at exit", async () => {
     const seen: string[] = [];
-    const session: ChatSession = {
+    const session: Pick<ClaudeSession, "runTurn"> = {
       runTurn: (text) => {
         seen.push(text);
         return Promise.resolve(`echo ${text}`);
@@ -272,7 +289,8 @@ describe("console", () => {
       },
       close: () => {},
     };
-    await chat(session, terminal);
+    // chat() only calls runTurn, so a fake with just that method is enough.
+    await chat(session as ClaudeSession, terminal);
     expect(seen).toEqual(["hello"]);
     expect(log.mock.calls.map((args) => args.join(" "))).toContain("Assistant: echo hello\n");
   });

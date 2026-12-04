@@ -13,7 +13,7 @@
   Python version, reading order, exercises, self-check and verification. Update the
   README's current version.
 - The model is Groq. Claude Code reaches it only through the bridge in
-  `agent/model.ts`. The Groq key stays in this process; Claude Code receives the
+  `agent/model/`. The Groq key stays in this process; Claude Code receives the
   bridge's per-run token. Never pass the Groq key to the subprocess.
 - Keep tool names, tool descriptions, prompts and behavior aligned with the Python
   application at the same version, and document every intentional difference.
@@ -40,7 +40,7 @@
 - 每个版本都要在 docs/VERSIONS.md 和 docs/VERSIONS.zh-CN.md 中说明哪些部分由 Claude Code 自带
   （例如 V1 的 ReAct 循环），哪些仍是应用代码。保持指南结构：先是总览表，每个版本依次写学习目标、
   组件图、组成部分、与 Python 版的对应、阅读顺序、练习、自查和验证。同时更新 README 的当前版本。
-- 模型使用 Groq。Claude Code 只能通过 `agent/model.ts` 中的桥接器访问它。Groq key 只留在本进程；
+- 模型使用 Groq。Claude Code 只能通过 `agent/model/` 中的桥接器访问它。Groq key 只留在本进程；
   Claude Code 拿到的是桥接器每次运行生成的令牌。不得把 Groq key 传给子进程。
 - 工具名、工具描述、提示词和行为与 Python 应用在同一版本时保持一致，每一处有意的差异都要记录。
   模型可见的提示词取自 Python 模板，并限定在当前版本支持的内容。

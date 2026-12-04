@@ -20,10 +20,11 @@ Code runs the agent loop and keeps the conversation history; this application
 supplies the system prompt, serves the tools from an in-process MCP server, and
 reads the reply of each turn.
 
-Claude Code only speaks the Anthropic Messages API, so `agent/model.ts` starts a
+Claude Code only speaks the Anthropic Messages API, so `agent/model/` starts a
 local bridge that translates its requests to Groq's OpenAI-compatible API and the
 answers back. The Groq key never leaves this process; Claude Code gets a random
-token valid only for the bridge.
+token valid only for the bridge. The bridge is infrastructure: you can skip it while
+learning (see the appendix of the [version guide](docs/VERSIONS.md)).
 
 ## Run
 
@@ -56,7 +57,8 @@ todo-list-assistant-claude-agent-sdk/
   terminal.ts             readline input
   config/                 .env, model settings and data directories
   agent/
-    model.ts              Groq bridge (Anthropic Messages <-> Chat Completions)
+    model/                Groq bridge (Anthropic Messages <-> Chat Completions)
+      index.ts            the only export: startModelBridge()
     runtime.ts            Claude Code options and the chat session
     prompts.ts            system prompt loader
     prompt-templates/     Markdown sent to the model

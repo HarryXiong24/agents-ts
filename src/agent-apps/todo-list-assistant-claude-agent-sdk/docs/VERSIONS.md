@@ -10,19 +10,19 @@ assistant) with the Claude Agent SDK and a Groq model, following that
 application's learning path version by version. The last column says what Claude
 Code already provides for that version; everything else is application code.
 
-| Version      | What is added (same as the Python learning path)                  | Learning focus here                                | Built into Claude Code                                                 |
-| ------------ | ----------------------------------------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------- |
-| V1 (current) | Console chat, time/calculator tools, minimal ReAct loop           | SDK session, in-process tools, a Groq model bridge | The ReAct loop, tool dispatch and in-session message history           |
-| V2           | Three-field todos, save/update/delete tools, file persistence     | Tool contracts and validation                      | Nothing: business tools are application code                           |
-| V3           | SQLite todo storage, prompt templates, module boundaries          | Transactions and module layout                     | Nothing: storage is application code                                   |
-| V4           | Persistent conversations, conversation menu, resume after failure | Sessions instead of checkpoints                    | Session transcripts, `resume`, `listSessions`, `renameSession`         |
-| V5           | Rolling summaries of older turns                                  | Runtime-owned compaction                           | Automatic context compaction (no custom 500-token threshold)           |
-| V6           | Tool execution history and a history lookup tool                  | Hooks as the place to observe tools                | `PostToolUse` / `PostToolUseFailure` hook events; records are app code |
-| V7           | Tool observation and human approval                               | Permission order and in-turn approval              | `canUseTool` permission callback and `PreToolUse` hooks                |
-| V8           | Structured todo drafts with business validation                   | Structured output versus local validation          | `outputFormat` JSON Schema output; business checks are app code        |
-| V9           | Per-turn model/tool limits, error classification, SDK retries     | Bounds the CLI owns versus bounds the app owns     | `maxTurns` and request retries; the tool quota is a hook in app code   |
-| V10          | MCP servers from a local `mcp.json`                               | Handing MCP connections to Claude Code             | Claude Code is the MCP client (stdio and HTTP)                         |
-| V11          | Skills with progressive disclosure                                | Native skill discovery                             | Skill catalog, on-demand loading and the `Skill` tool                  |
+| Version      | What is added (same as the Python learning path)                  | Learning focus here                            | Built into Claude Code                                                 |
+| ------------ | ----------------------------------------------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------- |
+| V1 (current) | Console chat, time/calculator tools, minimal ReAct loop           | SDK session and in-process tools               | The ReAct loop, tool dispatch and in-session message history           |
+| V2           | Three-field todos, save/update/delete tools, file persistence     | Tool contracts and validation                  | Nothing: business tools are application code                           |
+| V3           | SQLite todo storage, prompt templates, module boundaries          | Transactions and module layout                 | Nothing: storage is application code                                   |
+| V4           | Persistent conversations, conversation menu, resume after failure | Sessions instead of checkpoints                | Session transcripts, `resume`, `listSessions`, `renameSession`         |
+| V5           | Rolling summaries of older turns                                  | Runtime-owned compaction                       | Automatic context compaction (no custom 500-token threshold)           |
+| V6           | Tool execution history and a history lookup tool                  | Hooks as the place to observe tools            | `PostToolUse` / `PostToolUseFailure` hook events; records are app code |
+| V7           | Tool observation and human approval                               | Permission order and in-turn approval          | `canUseTool` permission callback and `PreToolUse` hooks                |
+| V8           | Structured todo drafts with business validation                   | Structured output versus local validation      | `outputFormat` JSON Schema output; business checks are app code        |
+| V9           | Per-turn model/tool limits, error classification, SDK retries     | Bounds the CLI owns versus bounds the app owns | `maxTurns` and request retries; the tool quota is a hook in app code   |
+| V10          | MCP servers from a local `mcp.json`                               | Handing MCP connections to Claude Code         | Claude Code is the MCP client (stdio and HTTP)                         |
+| V11          | Skills with progressive disclosure                                | Native skill discovery                         | Skill catalog, on-demand loading and the `Skill` tool                  |
 
 Each version is built only when the user asks for it. Rows after V1 describe the
 planned mapping and are not implemented yet; their "built in" notes are checked
@@ -41,8 +41,9 @@ and reads messages. Diagrams mark Claude Code's parts as such.
 
 Follow one input through the complete cycle: user input, model decision, tool
 execution, tool observation and final answer, while Claude Code runs the cycle.
-Understand which of the Python version's blocks you no longer write, and how a
-Groq model sits behind an API that Claude Code believes is Anthropic's.
+Understand which of the Python version's blocks you no longer write. The Groq
+bridge that connects the model is infrastructure, not part of this goal; see the
+[appendix](#appendix-the-groq-model-bridge).
 
 ### Component diagram
 
@@ -50,7 +51,7 @@ Groq model sits behind an API that Claude Code believes is Anthropic's.
 flowchart TD
     A[Console input] -->|one user message| B[ClaudeSession]
     B --> C["Claude Code CLI subprocess (built in): ReAct loop + message history"]
-    C -->|"POST /v1/messages (Anthropic format)"| D[Groq bridge in agent/model.ts]
+    C -->|"POST /v1/messages (Anthropic format)"| D["Groq bridge (infrastructure, see appendix)"]
     D -->|Chat Completions| E[Groq model]
     E --> D --> C
     C -->|tool call over the SDK control channel| F[In-process MCP server]
@@ -62,57 +63,39 @@ flowchart TD
 
 ### Building blocks
 
-| Block            | Location                                               | What to understand                                                            |
-| ---------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------- |
-| Model connection | `startModelBridge()` in `agent/model.ts`               | Claude Code speaks Anthropic Messages; the bridge translates to Groq and back |
-| Local tools      | `agent/tools/time.ts`, `agent/tools/calculator.ts`     | `tool(name, description, zodShape, handler)`; the description is the contract |
-| Tool server      | `createToolServer()` in `agent/tools/index.ts`         | An in-process MCP server; tools are named `mcp__todo__<tool>`                 |
-| Agent loop       | Built into Claude Code                                 | Replaces the Python model node, tool node and `route_after_model()`           |
-| Session options  | `buildOptions()` / `claudeEnv()` in `agent/runtime.ts` | Prompt, model, tools, isolation, and where Claude Code sends model requests   |
-| Conversation     | `ClaudeSession` in `agent/runtime.ts`                  | One process per chat; Claude Code keeps the message history                   |
-| Console loop     | `chat()` in `console.ts`                               | Sends only the new input; history is not resent                               |
-| Startup          | `main()` in `main.ts`                                  | Configuration, bridge, session, chat, then close everything                   |
+| Block                       | Location                                               | What to understand                                                            |
+| --------------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------- |
+| Local tools                 | `agent/tools/time.ts`, `agent/tools/calculator.ts`     | `tool(name, description, zodShape, handler)`; the description is the contract |
+| Tool server                 | `createToolServer()` in `agent/tools/index.ts`         | An in-process MCP server; tools are named `mcp__todo__<tool>`                 |
+| Agent loop                  | Built into Claude Code                                 | Replaces the Python model node, tool node and `route_after_model()`           |
+| Session options             | `buildOptions()` / `claudeEnv()` in `agent/runtime.ts` | Prompt, model, tools, isolation, and where Claude Code sends model requests   |
+| Conversation                | `ClaudeSession` in `agent/runtime.ts`                  | One process per chat; Claude Code keeps the message history                   |
+| Console loop                | `chat()` in `console.ts`                               | Sends only the new input; history is not resent                               |
+| Startup                     | `main()` in `main.ts`                                  | Configuration, bridge, session, chat, then close everything                   |
+| Model connection (optional) | `startModelBridge()` in `agent/model/`                 | A black box returning `url` and `token`; details in the appendix              |
 
 ### From the Python version to this one
 
-| Python `todo_list_assistant_agent` V1                      | Here                                                               |
-| ---------------------------------------------------------- | ------------------------------------------------------------------ |
-| `create_model()` builds `ChatGroq`                         | `startModelBridge()` serves Groq to Claude Code (`agent/model.ts`) |
-| `@tool` functions, `bind_tools()`                          | `tool()` + `createSdkMcpServer()`; Claude Code sends the schemas   |
-| `call_model()` node, `ToolNode`, `route_after_model()`     | Built in: Claude Code's loop                                       |
-| `chat()` keeps `[*messages, HumanMessage(text)]`           | Built in: the session keeps history; `chat()` sends one input      |
-| `.env` with `GROQ_API_KEY`, `AGENT_MODEL`, `GROQ_BASE_URL` | Same keys in this application's `.env`                             |
-
-### Why a model bridge
-
-Claude Code only calls the Anthropic Messages API (`POST /v1/messages`) and Groq
-offers an OpenAI-compatible Chat Completions API without an Anthropic endpoint.
-`agent/model.ts` starts a loopback HTTP server and passes its address to Claude Code
-as `ANTHROPIC_BASE_URL`:
-
-- **Request:** text blocks of the `system` array become one system message;
-  `tool_use` blocks become `tool_calls`; `tool_result` blocks become `tool`
-  messages; `tools` become functions. Thinking blocks are dropped.
-- **Response:** Groq's message becomes `text` and `tool_use` blocks with a mapped
-  `stop_reason`, streamed as the full SSE sequence (`message_start` …
-  `message_stop`) because Claude Code requests streaming. Groq itself is called
-  without streaming.
-- **Errors:** Groq's status, message and `Retry-After` pass through as Anthropic
-  error JSON, so Claude Code's own retry logic applies (`CLAUDE_CODE_MAX_RETRIES=1`).
-- **Secrets:** the Groq key stays in this process. Claude Code receives a random
-  token valid only for this bridge. `count_tokens` returns 404, so Claude Code
-  estimates context size itself.
+| Python `todo_list_assistant_agent` V1                      | Here                                                             |
+| ---------------------------------------------------------- | ---------------------------------------------------------------- |
+| `create_model()` builds `ChatGroq`                         | `startModelBridge()` serves Groq to Claude Code (`agent/model/`) |
+| `@tool` functions, `bind_tools()`                          | `tool()` + `createSdkMcpServer()`; Claude Code sends the schemas |
+| `call_model()` node, `ToolNode`, `route_after_model()`     | Built in: Claude Code's loop                                     |
+| `chat()` keeps `[*messages, HumanMessage(text)]`           | Built in: the session keeps history; `chat()` sends one input    |
+| `.env` with `GROQ_API_KEY`, `AGENT_MODEL`, `GROQ_BASE_URL` | Same keys in this application's `.env`                           |
 
 ### Reading order
 
 1. Read `agent/tools/time.ts` and `agent/tools/calculator.ts` to see functions
    become tools, then `createToolServer()`.
-2. Read `toChatCompletion()`, `toAnthropicMessage()` and `toServerSentEvents()` in
-   `agent/model.ts`, then `startModelBridge()`.
-3. Read `claudeEnv()` and `buildOptions()` in `agent/runtime.ts`: which fields aim
-   Claude Code at Groq, and which keep your own Claude Code setup out.
-4. Read `ClaudeSession`: the input generator, `runTurn()` and `close()`.
-5. Read `chat()` and `main()` to connect the startup steps.
+2. Read `claudeEnv()` and `buildOptions()` in `agent/runtime.ts`: which fields aim
+   Claude Code at the model, and which keep your own Claude Code setup out.
+3. Read `ClaudeSession`: the input generator, `runTurn()` and `close()`.
+4. Read `chat()` and `main()` to connect the startup steps.
+
+Skip `agent/model/` on the first pass. Treat `startModelBridge()` as a black box:
+it returns a `url` and a `token`, and `claudeEnv()` hands them to Claude Code as
+`ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY`. Its details are in the appendix.
 
 ### Exercises
 
@@ -128,7 +111,6 @@ as `ANTHROPIC_BASE_URL`:
 - Which Python V1 blocks are built into Claude Code here, and which are still yours?
 - Why does `chat()` send only the new input?
 - Where does the Groq key live, and what does Claude Code receive instead?
-- Why is the response streamed as SSE even though Groq is called without streaming?
 - What do `tools: []`, `settingSources: []` and `strictMcpConfig: true` keep out?
 
 ### Verification
@@ -162,3 +144,34 @@ For each new version, update its overview row (including what is built into Clau
 Code) and append a section with the same parts: learning goal, component diagram,
 building blocks, mapping from the Python version, reading order, exercises,
 self-check and verification. Update both language editions together.
+
+## Appendix: the Groq model bridge
+
+Optional reading: it explains how Groq is connected, and no version depends on its
+details. It exists only because Claude Code needs an Anthropic endpoint and Groq
+does not offer one.
+
+Claude Code only calls the Anthropic Messages API (`POST /v1/messages`) and Groq
+offers an OpenAI-compatible Chat Completions API without an Anthropic endpoint.
+`agent/model/` starts a loopback HTTP server and passes its address to Claude Code
+as `ANTHROPIC_BASE_URL`:
+
+- **Request:** text blocks of the `system` array become one system message;
+  `tool_use` blocks become `tool_calls`; `tool_result` blocks become `tool`
+  messages; `tools` become functions. Thinking blocks are dropped.
+- **Response:** Groq's message becomes `text` and `tool_use` blocks with a mapped
+  `stop_reason`, streamed as the full SSE sequence (`message_start` …
+  `message_stop`) because Claude Code requests streaming. Groq itself is called
+  without streaming.
+- **Errors:** Groq's status, message and `Retry-After` pass through as Anthropic
+  error JSON, so Claude Code's own retry logic applies (`CLAUDE_CODE_MAX_RETRIES=1`).
+- **Secrets:** the Groq key stays in this process. Claude Code receives a random
+  token valid only for this bridge. `count_tokens` returns 404, so Claude Code
+  estimates context size itself.
+
+Reading order in `agent/model/`: `index.ts` (the only export), `types.ts` (the two
+API shapes), `translate.ts` (`toChatCompletion()` and `toAnthropicMessage()`),
+`sse.ts` (`toServerSentEvents()`), then `bridge.ts` (`startModelBridge()`).
+
+Self-check: why is the response streamed as SSE even though Groq is called without
+streaming?

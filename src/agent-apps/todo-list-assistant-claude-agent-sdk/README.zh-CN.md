@@ -16,9 +16,9 @@ Code 自带，见 [docs/VERSIONS.zh-CN.md](docs/VERSIONS.zh-CN.md)。
 Claude Agent SDK 以子进程方式启动随包附带的 Claude Code CLI。Claude Code 负责运行 Agent 循环并保存
 对话历史；本应用提供系统提示词，通过进程内 MCP 服务器提供工具，并读取每一轮的回复。
 
-Claude Code 只会调用 Anthropic Messages API，所以 `agent/model.ts` 启动一个本机桥接器，把它的请求
+Claude Code 只会调用 Anthropic Messages API，所以 `agent/model/` 启动一个本机桥接器，把它的请求
 转换成 Groq 的 OpenAI 兼容格式，再把回答转回来。Groq key 不会离开本进程；Claude Code 拿到的是只对
-桥接器有效的随机令牌。
+桥接器有效的随机令牌。桥接器属于基础设施，学习时可以跳过（见[版本指南](docs/VERSIONS.zh-CN.md)的附录）。
 
 ## 运行
 
@@ -49,7 +49,8 @@ todo-list-assistant-claude-agent-sdk/
   terminal.ts             readline 输入
   config/                 .env、模型设置与数据目录
   agent/
-    model.ts              Groq 桥接（Anthropic Messages <-> Chat Completions）
+    model/                Groq 桥接（Anthropic Messages <-> Chat Completions）
+      index.ts            唯一的导出：startModelBridge()
     runtime.ts            Claude Code 选项与聊天会话
     prompts.ts            系统提示词加载
     prompt-templates/     发给模型的 Markdown

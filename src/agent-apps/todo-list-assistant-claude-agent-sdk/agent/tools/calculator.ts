@@ -6,7 +6,7 @@ import { z } from "zod";
 import { errorResult, textResult } from "./result.js";
 
 /** Plain arithmetic; a returned string is an error message for the model. */
-export function calculate(
+function calculate(
   a: number,
   b: number,
   operation: "add" | "subtract" | "multiply" | "divide",

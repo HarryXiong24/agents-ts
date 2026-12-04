@@ -8,9 +8,9 @@ import { parse as parseDotenv } from "dotenv";
 import { parseModelConfig, type EnvValues, type ModelConfig } from "./model.js";
 
 /** This application's directory; every path below stays inside it. */
-export const APP_DIR = path.resolve(import.meta.dirname, "..");
-export const ENV_FILE = path.join(APP_DIR, ".env");
-export const DATA_DIR = path.join(APP_DIR, "data");
+const APP_DIR = path.resolve(import.meta.dirname, "..");
+const ENV_FILE = path.join(APP_DIR, ".env");
+const DATA_DIR = path.join(APP_DIR, "data");
 
 export interface AppConfig {
   readonly model: ModelConfig;
@@ -32,7 +32,7 @@ export function workspace(config: AppConfig): string {
  * Read one local file without parent searches, interpolation or process.env
  * changes. A missing file reads as empty, so model validation reports the key.
  */
-export function readEnv(envFile: string = ENV_FILE): EnvValues {
+function readEnv(envFile: string = ENV_FILE): EnvValues {
   return existsSync(envFile) ? parseDotenv(readFileSync(envFile, "utf8")) : {};
 }
 

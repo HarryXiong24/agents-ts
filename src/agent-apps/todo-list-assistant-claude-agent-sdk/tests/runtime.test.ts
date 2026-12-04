@@ -10,8 +10,8 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { ChatCompletionRequest } from "../agent/model.js";
-import { startModelBridge } from "../agent/model.js";
+import { startModelBridge } from "../agent/model/index.js";
+import type { ChatCompletionRequest } from "../agent/model/types.js";
 import { ClaudeSession, buildOptions } from "../agent/runtime.js";
 import { createToolServer } from "../agent/tools/index.js";
 import { prepareDirectories, type AppConfig } from "../config/index.js";
