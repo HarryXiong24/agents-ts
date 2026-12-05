@@ -13,7 +13,8 @@
  * - for await is fine here, because leaving the loop only ends this one turn;
  * - each input pays for one Claude Code start (about a second);
  * - the session must be saved to disk (persistSession: true, in this app's
- *   data/claude_home), or the next process has nothing to resume.
+ *   data/claude_home), or the next process has nothing to resume; buildOptions
+ *   already does that for the selected conversation.
  */
 
 import { query, type Options } from "@anthropic-ai/claude-agent-sdk";
@@ -27,19 +28,21 @@ export class PerTurnSession {
   constructor(private readonly options: Options) {}
 
   async runTurn(text: string): Promise<string> {
-    const options: Options = {
-      ...this.options,
-      // The next process reads the history from the saved session.
-      persistSession: true,
-      ...(this.sessionId ? { resume: this.sessionId } : {}),
-    };
+    // From the second input on, resume the saved session instead of creating it:
+    // sessionId and title only name a new session and cannot go with resume.
+    const options: Options = this.sessionId
+      ? { ...this.options, sessionId: undefined, title: undefined, resume: this.sessionId }
+      : this.options;
     for await (const message of query({ prompt: text, options })) {
       if (message.type !== "result") {
         continue;
       }
       this.sessionId = message.session_id;
-      if (message.subtype === "success" && !message.is_error) {
-        return message.result;
+      if (message.subtype === "success") {
+        if (!message.is_error) {
+          return message.result;
+        }
+        throw new TurnFailed(message.result);
       }
       throw new TurnFailed(`Claude Code turn ended with ${message.subtype}.`);
     }

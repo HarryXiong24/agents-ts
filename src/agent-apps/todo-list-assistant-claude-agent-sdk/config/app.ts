@@ -12,20 +12,29 @@ const APP_DIR = path.resolve(import.meta.dirname, "..");
 const ENV_FILE = path.join(APP_DIR, ".env");
 const DATA_DIR = path.join(APP_DIR, "data");
 
-export interface AppConfig {
-  readonly model: ModelConfig;
-  /** Claude Code's own files and working directory live under this directory. */
+/** Where the application keeps its data; known before any model setting is read. */
+export interface DataPaths {
+  /** Claude Code's own files, its working directory and the plan database live here. */
   readonly dataDir: string;
 }
 
+export interface AppConfig extends DataPaths {
+  readonly model: ModelConfig;
+}
+
 /** CLAUDE_CONFIG_DIR for this app: Claude Code's own files, never ~/.claude. */
-export function claudeHome(config: AppConfig): string {
+export function claudeHome(config: DataPaths): string {
   return path.join(config.dataDir, "claude_home");
 }
 
 /** The CLI's working directory, so Claude Code never runs inside the repository. */
-export function workspace(config: AppConfig): string {
+export function workspace(config: DataPaths): string {
   return path.join(config.dataDir, "workspace");
+}
+
+/** The SQLite database holding the saved study plans, shared by every conversation. */
+export function plansDatabase(config: DataPaths): string {
+  return path.join(config.dataDir, "study_plans.sqlite");
 }
 
 /**
@@ -36,16 +45,30 @@ function readEnv(envFile: string = ENV_FILE): EnvValues {
   return existsSync(envFile) ? parseDotenv(readFileSync(envFile, "utf8")) : {};
 }
 
+/** The data location alone: listing and choosing conversations needs no model key. */
+export function loadPaths(options: { dataDir?: string } = {}): DataPaths {
+  return { dataDir: options.dataDir ?? DATA_DIR };
+}
+
 export function loadConfig(options: { envFile?: string; dataDir?: string } = {}): AppConfig {
   const envFile = options.envFile ?? ENV_FILE;
   return {
+    ...loadPaths(options),
     model: parseModelConfig(readEnv(envFile), envFile),
-    dataDir: options.dataDir ?? DATA_DIR,
   };
 }
 
-export function prepareDirectories(config: AppConfig): void {
+/**
+ * Create the data directories and point this process at Claude Code's files.
+ *
+ * The Claude Code subprocess gets CLAUDE_CONFIG_DIR through its options. The
+ * SDK's session functions (listSessions, getSessionMessages) instead read the
+ * saved transcripts from inside this process, and they look up the same
+ * variable in process.env.
+ */
+export function prepareDirectories(config: DataPaths): void {
   for (const directory of [claudeHome(config), workspace(config)]) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
   }
+  process.env.CLAUDE_CONFIG_DIR = claudeHome(config);
 }

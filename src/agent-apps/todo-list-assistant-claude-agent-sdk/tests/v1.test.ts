@@ -10,11 +10,12 @@ import { startModelBridge } from "../agent/model/index.js";
 import { toServerSentEvents } from "../agent/model/sse.js";
 import { toAnthropicMessage, toChatCompletion } from "../agent/model/translate.js";
 import type { AnthropicRequest } from "../agent/model/types.js";
+import { newConversation } from "../agent/conversations.js";
 import { buildOptions, type ClaudeSession } from "../agent/runtime.js";
 import { calculateTool } from "../agent/tools/calculator.js";
-import { createToolServer, toolNames } from "../agent/tools/index.js";
+import { createToolServer } from "../agent/tools/index.js";
 import { getCurrentTimeTool } from "../agent/tools/time.js";
-import { loadConfig, type AppConfig, type ModelConfig } from "../config/index.js";
+import { loadConfig, plansDatabase, type AppConfig, type ModelConfig } from "../config/index.js";
 import { chat } from "../console.js";
 import { InputClosedError, type Terminal } from "../terminal.js";
 import { startMockGroq } from "./mock-groq.js";
@@ -66,14 +67,20 @@ describe("local tools", () => {
     });
   });
 
-  it("formats local time and serves both tools in process", async () => {
+  it("formats local time and serves the local tools in process", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 10, 4, 9, 5, 7));
     expect(await getCurrentTimeTool.handler({}, {})).toEqual({
       content: [{ type: "text", text: "2026-11-04 09:05:07" }],
     });
-    expect(createToolServer()).toMatchObject({ type: "sdk", name: "todo" });
-    expect(toolNames()).toEqual(["mcp__todo__get_current_time", "mcp__todo__calculate"]);
+    const tools = createToolServer(path.join(tempDir(), "study_plans.json"));
+    expect(tools.server).toMatchObject({ type: "sdk", name: "todo" });
+    expect(tools.names).toEqual([
+      "mcp__todo__get_current_time",
+      "mcp__todo__calculate",
+      "mcp__todo__save_study_plan",
+      "mcp__todo__delete_study_plan",
+    ]);
   });
 });
 
@@ -93,17 +100,18 @@ describe("configuration and isolation", () => {
   it("points Claude Code at the bridge and keeps personal setup out", () => {
     const dir = tempDir();
     const config: AppConfig = { model: MODEL, dataDir: dir };
+    const tools = createToolServer(plansDatabase(config));
     const options = buildOptions(
       config,
       { url: "http://127.0.0.1:1", token: "t", close: async () => {} },
-      createToolServer(),
+      tools,
+      newConversation("study-python"),
     );
     expect(options.model).toBe("openai/gpt-oss-20b");
     expect(options.tools).toEqual([]);
     expect(options.settingSources).toEqual([]);
     expect(options.strictMcpConfig).toBe(true);
-    expect(options.persistSession).toBe(false);
-    expect(options.allowedTools).toEqual(toolNames());
+    expect(options.allowedTools).toEqual(tools.names);
     expect(options.env).toMatchObject({
       ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
       ANTHROPIC_API_KEY: "t",

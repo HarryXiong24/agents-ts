@@ -4,24 +4,26 @@
  *
  * There is no graph here. Claude Code owns the ReAct loop: it sends the
  * conversation to the model, executes requested tools, sends their results back
- * and repeats until the model answers. It also keeps the message history for the
- * whole chat. The application supplies options and reads the messages.
+ * and repeats until the model answers. It also keeps the message history and
+ * saves it to a transcript file, so a later run can resume the conversation.
+ * The application supplies options and reads the messages.
  */
 
 import {
   query,
-  type McpSdkServerConfigWithInstance,
   type Options,
   type Query,
   type SDKMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 
-import { claudeHome, workspace, type AppConfig } from "../config/index.js";
+import { claudeHome, plansDatabase, workspace, type AppConfig } from "../config/index.js";
 import { AsyncQueue } from "../utils/async-queue.js";
+import { sessionOptions, type Selection } from "./conversations.js";
+import { plansContextHook } from "./hooks.js";
 import type { ModelBridge } from "./model/index.js";
 import { SYSTEM_PROMPT } from "./prompts.js";
-import { SERVER_NAME, toolNames } from "./tools/index.js";
+import { SERVER_NAME, type ToolServer } from "./tools/index.js";
 
 /**
  * Environment for the Claude Code subprocess. In the TypeScript SDK, `env`
@@ -51,11 +53,15 @@ function claudeEnv(config: AppConfig, bridge: ModelBridge): Options["env"] {
   };
 }
 
-/** Our prompt, our tools and the Groq model; nothing from a personal setup. */
+/**
+ * Our prompt, our tools and the Groq model for the selected conversation;
+ * nothing from a personal setup.
+ */
 export function buildOptions(
   config: AppConfig,
   bridge: ModelBridge,
-  server: McpSdkServerConfigWithInstance,
+  toolServer: ToolServer,
+  conversation: Selection,
 ): Options {
   return {
     // A plain string replaces Claude Code's default coding prompt entirely.
@@ -64,15 +70,17 @@ export function buildOptions(
     cwd: workspace(config),
     // No built-in tools (Bash, Read, Edit ...); local tools come from mcpServers.
     tools: [],
-    mcpServers: { [SERVER_NAME]: server },
+    mcpServers: { [SERVER_NAME]: toolServer.server },
     // Pre-approve the local tools so no permission prompt is needed.
-    allowedTools: toolNames(),
+    allowedTools: toolServer.names,
+    // Each input arrives with the saved study plans read from the database just then.
+    hooks: { UserPromptSubmit: [plansContextHook(plansDatabase(config))] },
     permissionMode: "default",
     // No user, project or local settings, CLAUDE.md files or .mcp.json.
     settingSources: [],
     strictMcpConfig: true,
-    // The conversation lives only as long as this process.
-    persistSession: false,
+    // Save the transcript under CLAUDE_CONFIG_DIR: start this conversation or resume it.
+    ...sessionOptions(conversation),
     env: claudeEnv(config, bridge),
   };
 }
@@ -153,8 +161,13 @@ function resultText(message: SDKMessage): string | undefined {
   if (message.type !== "result") {
     return undefined;
   }
-  if (message.subtype === "success" && !message.is_error) {
-    return message.result;
+  if (message.subtype === "success") {
+    if (!message.is_error) {
+      return message.result;
+    }
+    // A failed model request ends the turn with "success" and is_error: the
+    // result text is Claude Code's error message, such as "API Error: 400 ...".
+    throw new TurnFailed(message.result);
   }
   throw new TurnFailed(`Claude Code turn ended with ${message.subtype}.`);
 }
