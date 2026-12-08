@@ -20,6 +20,10 @@ import {
   type SessionMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 
+import { DRAFT_TOOL_NAME } from "./tools/draft.js";
+import { localToolName } from "./tools/index.js";
+import { TOOL_LIMIT_MESSAGE } from "./turn-control.js";
+
 /** A saved conversation as the menu shows it. */
 export interface Conversation {
   /** Claude Code's session ID (a UUID). */
@@ -75,15 +79,61 @@ export function sessionOptions(selection: Selection): Partial<Options> {
  * An answer is an assistant message with stop_reason "end_turn". A turn that
  * failed ends with Claude Code's error message instead (model "<synthetic>",
  * another stop reason), and a turn stopped during a tool call ends with the
- * tool request or its result.
+ * tool request or its result. Two tool results end a turn on purpose: a
+ * successful draft request's (tools/draft.ts), and the refusal of a batch over
+ * the tool-call limit, which the console answers with the limit message.
  */
 export function endsWithAnswer(messages: readonly SessionMessage[]): boolean {
   const last = messages.at(-1);
+  if (last?.type === "user") {
+    return endsWithDraft(last, messages.at(-2)) || endsWithLimit(last);
+  }
   if (!last || last.type !== "assistant") {
     return messages.length === 0;
   }
   const message = last.message as { stop_reason?: unknown } | null;
   return message?.stop_reason === "end_turn";
+}
+
+type Block = {
+  type?: string;
+  id?: string;
+  name?: string;
+  tool_use_id?: string;
+  is_error?: boolean;
+  content?: string | { type?: string; text?: string }[];
+};
+
+/** The content blocks of a saved message; empty for plain text. */
+function blocks(message: SessionMessage | undefined): Block[] {
+  const content = (message?.message as { content?: unknown } | null | undefined)?.content;
+  return Array.isArray(content) ? (content as Block[]) : [];
+}
+
+/** True when `result` is the successful result of a generate_todo_draft request in `request`. */
+function endsWithDraft(result: SessionMessage, request: SessionMessage | undefined): boolean {
+  const block = blocks(result).find((item) => item.type === "tool_result");
+  if (block === undefined || block.is_error === true || request?.type !== "assistant") {
+    return false;
+  }
+  const call = blocks(request).find(
+    (item) => item.type === "tool_use" && item.id === block.tool_use_id,
+  );
+  return call?.name !== undefined && localToolName(call.name) === DRAFT_TOOL_NAME;
+}
+
+/** True when `result` refuses a call of a batch over the tool-call limit. */
+function endsWithLimit(result: SessionMessage): boolean {
+  return blocks(result).some((block) => {
+    if (block.type !== "tool_result" || block.is_error === true) {
+      return false;
+    }
+    const text =
+      typeof block.content === "string"
+        ? block.content
+        : (block.content ?? []).map((item) => item.text ?? "").join("");
+    return text === TOOL_LIMIT_MESSAGE;
+  });
 }
 
 /** Read the saved messages of one conversation and check how its last turn ended. */

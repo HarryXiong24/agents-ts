@@ -13,7 +13,7 @@
  * - for await is fine here, because leaving the loop only ends this one turn;
  * - each input pays for one Claude Code start (about a second);
  * - the session must be saved to disk (persistSession: true, in this app's
- *   data/claude_home), or the next process has nothing to resume; buildOptions
+ *   data/todo_claude_home), or the next process has nothing to resume; buildOptions
  *   already does that for the selected conversation.
  */
 

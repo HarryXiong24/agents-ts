@@ -13,12 +13,12 @@ import type { AnthropicRequest } from "../agent/model/types.js";
 import { newConversation } from "../agent/conversations.js";
 import { buildOptions, type ClaudeSession } from "../agent/runtime.js";
 import { calculateTool } from "../agent/tools/calculator.js";
-import { createToolServer } from "../agent/tools/index.js";
 import { getCurrentTimeTool } from "../agent/tools/time.js";
-import { loadConfig, plansDatabase, type AppConfig, type ModelConfig } from "../config/index.js";
+import { loadConfig, type AppConfig, type ModelConfig } from "../config/index.js";
 import { chat } from "../console.js";
 import { InputClosedError, type Terminal } from "../terminal.js";
 import { startMockGroq } from "./mock-groq.js";
+import { testServices } from "./services.js";
 
 const log = vi.spyOn(console, "log").mockImplementation(() => {});
 const cleanups: (() => unknown)[] = [];
@@ -48,7 +48,7 @@ describe("local tools", () => {
     vi.useRealTimers();
   });
 
-  it("calculates and returns input errors as failed tool results", async () => {
+  it("calculates and throws input errors for the tool wrapper", async () => {
     const calculate = (a: number, b: number, operation: "multiply" | "divide") =>
       calculateTool.handler({ a, b, operation }, {});
     expect(await calculate(45, 7, "multiply")).toEqual({
@@ -57,14 +57,11 @@ describe("local tools", () => {
     expect(await calculate(315, 60, "divide")).toEqual({
       content: [{ type: "text", text: "5.25" }],
     });
-    expect(await calculate(1, 0, "divide")).toEqual({
-      content: [{ type: "text", text: "The divisor must not be zero." }],
-      isError: true,
-    });
-    expect(await calculate(Number.MAX_VALUE, 10, "multiply")).toEqual({
-      content: [{ type: "text", text: "The result is outside the supported numeric range." }],
-      isError: true,
-    });
+    // Since V9 the wrapper in tools/index.ts turns these into failed results (v9.test.ts).
+    await expect(calculate(1, 0, "divide")).rejects.toThrow("The divisor must not be zero.");
+    await expect(calculate(Number.MAX_VALUE, 10, "multiply")).rejects.toThrow(
+      "The result is outside the supported numeric range.",
+    );
   });
 
   it("formats local time and serves the local tools in process", async () => {
@@ -73,13 +70,17 @@ describe("local tools", () => {
     expect(await getCurrentTimeTool.handler({}, {})).toEqual({
       content: [{ type: "text", text: "2026-11-04 09:05:07" }],
     });
-    const tools = createToolServer(path.join(tempDir(), "study_plans.json"));
+    const dir = tempDir();
+    const tools = testServices({ dataDir: dir }).toolServer;
     expect(tools.server).toMatchObject({ type: "sdk", name: "todo" });
     expect(tools.names).toEqual([
       "mcp__todo__get_current_time",
       "mcp__todo__calculate",
-      "mcp__todo__save_study_plan",
-      "mcp__todo__delete_study_plan",
+      "mcp__todo__save_todo",
+      "mcp__todo__delete_todo",
+      "mcp__todo__list_todos",
+      "mcp__todo__generate_todo_draft",
+      "mcp__todo__get_tool_history",
     ]);
   });
 });
@@ -99,25 +100,30 @@ describe("configuration and isolation", () => {
 
   it("points Claude Code at the bridge and keeps personal setup out", () => {
     const dir = tempDir();
-    const config: AppConfig = { model: MODEL, dataDir: dir };
-    const tools = createToolServer(plansDatabase(config));
+    const config: AppConfig = {
+      model: MODEL,
+      dataDir: dir,
+      summary: { triggerTokens: 500 },
+      mcp: { servers: {} },
+    };
     const options = buildOptions(
       config,
       { url: "http://127.0.0.1:1", token: "t", close: async () => {} },
-      tools,
       newConversation("study-python"),
+      testServices(config),
     );
     expect(options.model).toBe("openai/gpt-oss-20b");
     expect(options.tools).toEqual([]);
     expect(options.settingSources).toEqual([]);
     expect(options.strictMcpConfig).toBe(true);
-    expect(options.allowedTools).toEqual(tools.names);
+    // Nothing is pre-approved: canUseTool decides about every call.
+    expect(options.allowedTools).toEqual([]);
     expect(options.env).toMatchObject({
       ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
       ANTHROPIC_API_KEY: "t",
       ANTHROPIC_DEFAULT_HAIKU_MODEL: "openai/gpt-oss-20b",
       CLAUDE_CODE_MAX_RETRIES: "1",
-      CLAUDE_CONFIG_DIR: path.join(dir, "claude_home"),
+      CLAUDE_CONFIG_DIR: path.join(dir, "todo_claude_home"),
       PATH: process.env.PATH,
     });
     // The Groq key itself never reaches Claude Code.

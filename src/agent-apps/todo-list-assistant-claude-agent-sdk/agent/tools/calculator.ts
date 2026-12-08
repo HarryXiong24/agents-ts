@@ -3,16 +3,17 @@
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 
-import { errorResult, textResult } from "./result.js";
+import { InputError } from "../errors.js";
+import { textResult } from "./result.js";
 
-/** Plain arithmetic; a returned string is an error message for the model. */
+/** Plain arithmetic; invalid numbers, division by zero and overflow are input errors. */
 function calculate(
   a: number,
   b: number,
   operation: "add" | "subtract" | "multiply" | "divide",
-): number | string {
+): number {
   if (!Number.isFinite(a) || !Number.isFinite(b)) {
-    return "Enter finite numbers.";
+    throw new InputError("Enter finite numbers.");
   }
   // Explicit branches keep the code readable without evaluating generated code.
   let result: number;
@@ -24,11 +25,14 @@ function calculate(
     result = a * b;
   } else {
     if (b === 0) {
-      return "The divisor must not be zero.";
+      throw new InputError("The divisor must not be zero.");
     }
     result = a / b;
   }
-  return Number.isFinite(result) ? result : "The result is outside the supported numeric range.";
+  if (!Number.isFinite(result)) {
+    throw new InputError("The result is outside the supported numeric range.");
+  }
+  return result;
 }
 
 /**
@@ -51,9 +55,7 @@ Nonfinite values, division by zero and numeric overflow are input errors.`,
   },
   ({ a, b, operation }) => {
     console.log(`Tool: Calculating ${a} ${operation} ${b}.`);
-    const result = calculate(a, b, operation);
-    return Promise.resolve(
-      typeof result === "string" ? errorResult(result) : textResult(String(result)),
-    );
+    // An input error rejects the promise; the tool wrapper turns it into a result.
+    return new Promise((resolve) => resolve(textResult(String(calculate(a, b, operation)))));
   },
 );

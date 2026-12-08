@@ -10,10 +10,17 @@ import type { AddressInfo } from "node:net";
 
 import type { ChatCompletion, ChatCompletionRequest } from "../agent/model/types.js";
 
-/** Decide the next reply: a tool call, plain text, or an HTTP error. */
+/** One requested tool call. */
+interface Call {
+  name: string;
+  arguments: Record<string, unknown>;
+}
+
+/** Decide the next reply: one or several tool calls, plain text, or an HTTP error. */
 export type Reply =
   | { text: string }
-  | { call: { name: string; arguments: Record<string, unknown> } }
+  | { call: Call }
+  | { calls: Call[] }
   | { status: number; message: string; retryAfter?: string };
 
 interface MockGroq {
@@ -56,15 +63,16 @@ export async function startMockGroq(
                 finish_reason: "tool_calls",
                 message: {
                   content: null,
-                  tool_calls: [
-                    {
-                      id: `call_${counter}`,
-                      function: {
-                        name: reply.call.name,
-                        arguments: JSON.stringify(reply.call.arguments),
-                      },
-                    },
-                  ],
+                  tool_calls: ("calls" in reply ? reply.calls : [reply.call]).map(
+                    (call, index) => ({
+                      // One reply's calls share the counter: call_003_00, call_003_01, ...
+                      // Fixed width keeps any ID from being a prefix of another,
+                      // as Groq's random IDs are: Claude Code misplaces the results
+                      // of a batch whose IDs are prefixes of each other.
+                      id: `call_${String(counter).padStart(3, "0")}_${String(index).padStart(2, "0")}`,
+                      function: { name: call.name, arguments: JSON.stringify(call.arguments) },
+                    }),
+                  ),
                 },
               },
         ],

@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "pomodoro": {
+      "transport": "stdio",
+      "command": "node",
+      "args": ["--import", "tsx", "../../mcp-servers/pomodoro.ts"],
+      "require_approval": false
+    }
+  }
+}

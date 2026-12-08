@@ -19,17 +19,16 @@ import {
   type Conversation,
 } from "../agent/conversations.js";
 import { TurnFailed, buildOptions, type ClaudeSession } from "../agent/runtime.js";
-import { createToolServer } from "../agent/tools/index.js";
 import {
   loadConfig,
   loadPaths,
-  plansDatabase,
   prepareDirectories,
   workspace,
   type AppConfig,
 } from "../config/index.js";
 import { chat, selectConversation } from "../console.js";
 import { InputClosedError, type Terminal } from "../terminal.js";
+import { testServices } from "./services.js";
 
 const log = vi.spyOn(console, "log").mockImplementation(() => {});
 const cleanups: (() => unknown)[] = [];
@@ -128,12 +127,14 @@ describe("session options", () => {
         timeoutMs: 5_000,
         maxRetries: 1,
       },
+      summary: { triggerTokens: 500 },
+      mcp: { servers: {} },
     };
     const options = buildOptions(
       config,
       { url: "http://127.0.0.1:1", token: "t", close: async () => {} },
-      createToolServer(plansDatabase(config)),
       { ...SAVED[1]!, saved: true },
+      testServices(config),
     );
     expect(options).toMatchObject({ persistSession: true, resume: SAVED[1]!.id });
     expect(options.sessionId).toBeUndefined();
@@ -179,7 +180,7 @@ describe("saved transcripts", () => {
     expect(() => loadConfig({ envFile, dataDir })).toThrow("Set GROQ_API_KEY");
 
     prepareDirectories(paths);
-    expect(process.env.CLAUDE_CONFIG_DIR).toBe(path.join(dataDir, "claude_home"));
+    expect(process.env.CLAUDE_CONFIG_DIR).toBe(path.join(dataDir, "todo_claude_home"));
     expect(await listConversations(workspace(paths))).toEqual([]);
   });
 });

@@ -1,4 +1,4 @@
-# Keep personal plans and conversation checkpoints out of the repository.
+# Keep personal todos and saved conversations out of the repository.
 data/
 
 # Keep agent-local secrets private; commit only the configuration template.

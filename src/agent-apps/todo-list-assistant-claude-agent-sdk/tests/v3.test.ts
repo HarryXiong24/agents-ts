@@ -9,9 +9,9 @@ import { pathToFileURL } from "node:url";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { PlanStorageError, deletePlan, loadPlans, savePlan } from "../agent/memory.js";
-import { createPlanTools } from "../agent/tools/plans.js";
-import { plansDatabase, type AppConfig } from "../config/index.js";
+import { TodoStorageError, deleteTodo, loadTodos, saveTodo } from "../agent/memory.js";
+import { createTodoTools } from "../agent/tools/todos.js";
+import { todosDatabase, type AppConfig } from "../config/index.js";
 
 vi.spyOn(console, "log").mockImplementation(() => {});
 const cleanups: (() => unknown)[] = [];
@@ -27,7 +27,7 @@ function tempDir(): string {
   return dir;
 }
 
-const tempDatabase = (): string => path.join(tempDir(), "study_plans.sqlite");
+const tempDatabase = (): string => path.join(tempDir(), "todos.sqlite");
 
 /** Open the database directly, as another program would, and close it afterwards. */
 function direct<T>(file: string, work: (db: Database.Database) => T): T {
@@ -39,11 +39,11 @@ function direct<T>(file: string, work: (db: Database.Database) => T): T {
   }
 }
 
-describe("the study_plans table", () => {
+describe("the todos table", () => {
   it("is created on first use with exactly three business fields and a composite key", () => {
     const file = tempDatabase();
-    expect(loadPlans(file)).toEqual([]);
-    const columns = direct(file, (db) => db.prepare("PRAGMA table_info(study_plans)").all()) as {
+    expect(loadTodos(file)).toEqual([]);
+    const columns = direct(file, (db) => db.prepare("PRAGMA table_info(todos)").all()) as {
       name: string;
       type: string;
       notnull: number;
@@ -58,10 +58,10 @@ describe("the study_plans table", () => {
 
   it("enforces the rules in SQL even for writes that bypass the application", () => {
     const file = tempDatabase();
-    loadPlans(file);
+    loadTodos(file);
     const insert = (project: string, minutes: number) =>
       direct(file, (db) =>
-        db.prepare("INSERT INTO study_plans VALUES (?, ?, ?)").run(project, minutes, "2026-10-29"),
+        db.prepare("INSERT INTO todos VALUES (?, ?, ?)").run(project, minutes, "2026-10-29"),
       );
     for (const [project, minutes] of [
       ["  ", 60],
@@ -77,60 +77,61 @@ describe("the study_plans table", () => {
 
   it("binds values as parameters, so quotes in a project are stored as text", () => {
     const file = tempDatabase();
-    const project = `Bob's "SQL"; DROP TABLE study_plans; --`;
-    savePlan(file, project, 30, "2026-10-29");
-    expect(deletePlan(file, project, "2026-10-29")).toBe(true);
-    savePlan(file, project, 45, "2026-10-29");
-    expect(loadPlans(file)).toEqual([{ project, minutes: 45, date: "2026-10-29" }]);
+    const project = `Bob's "SQL"; DROP TABLE todos; --`;
+    saveTodo(file, project, 30, "2026-10-29");
+    expect(deleteTodo(file, project, "2026-10-29")).toBe(true);
+    saveTodo(file, project, 45, "2026-10-29");
+    expect(loadTodos(file)).toEqual([{ project, minutes: 45, date: "2026-10-29" }]);
   });
 });
 
 describe("connections and transactions", () => {
   it("keeps data across restarts and closes every connection", () => {
     const file = tempDatabase();
-    savePlan(file, "Python", 60, "2026-10-29");
+    saveTodo(file, "Python", 60, "2026-10-29");
     // No journal is left behind: each operation committed and closed its connection.
     expect(existsSync(`${file}-journal`)).toBe(false);
-    expect(loadPlans(file)).toEqual([{ project: "Python", minutes: 60, date: "2026-10-29" }]);
-    expect(deletePlan(file, "Python", "2026-10-29")).toBe(true);
-    expect(loadPlans(file)).toEqual([]);
+    expect(loadTodos(file)).toEqual([{ project: "Python", minutes: 60, date: "2026-10-29" }]);
+    expect(deleteTodo(file, "Python", "2026-10-29")).toBe(true);
+    expect(loadTodos(file)).toEqual([]);
   });
 
-  it("rolls back a failed write and keeps the existing plans", () => {
+  it("rolls back a failed write and keeps the existing todos", () => {
     const file = tempDatabase();
-    savePlan(file, "Python", 60, "2026-10-29");
+    saveTodo(file, "Python", 60, "2026-10-29");
     // A trigger makes one write fail inside the transaction.
     direct(file, (db) =>
-      db.exec(`CREATE TRIGGER refuse BEFORE INSERT ON study_plans WHEN NEW.project = 'Refused'
+      db.exec(`CREATE TRIGGER refuse BEFORE INSERT ON todos WHEN NEW.project = 'Refused'
                BEGIN SELECT RAISE(ABORT, 'refused by test'); END`),
     );
-    expect(() => savePlan(file, "Refused", 30, "2026-10-29")).toThrow(PlanStorageError);
-    expect(loadPlans(file)).toEqual([{ project: "Python", minutes: 60, date: "2026-10-29" }]);
-    savePlan(file, "English", 30, "2026-10-29");
-    expect(loadPlans(file)).toHaveLength(2);
+    expect(() => saveTodo(file, "Refused", 30, "2026-10-29")).toThrow(TodoStorageError);
+    expect(loadTodos(file)).toEqual([{ project: "Python", minutes: 60, date: "2026-10-29" }]);
+    saveTodo(file, "English", 30, "2026-10-29");
+    expect(loadTodos(file)).toHaveLength(2);
   });
 
   it("reports a file that is not a database and leaves it unchanged", async () => {
     const file = tempDatabase();
     writeFileSync(file, "not a database");
-    expect(() => loadPlans(file)).toThrow(PlanStorageError);
-    const [save] = createPlanTools(file);
-    const result = await save.handler({ project: "Python", minutes: 60, date: "2026-10-29" }, {});
-    expect(result.isError).toBe(true);
+    expect(() => loadTodos(file)).toThrow(TodoStorageError);
+    const [save] = createTodoTools(file);
+    await expect(
+      save.handler({ project: "Python", minutes: 60, date: "2026-10-29" }, {}),
+    ).rejects.toThrow(TodoStorageError);
     expect(readFileSync(file, "utf8")).toBe("not a database");
   });
 
-  it("sees plans written by other processes, including two writing at once", async () => {
+  it("sees todos written by other processes, including two writing at once", async () => {
     const file = tempDatabase();
-    savePlan(file, "Existing", 15, "2026-10-28");
-    // Each child process saves 20 plans through this module.
+    saveTodo(file, "Existing", 15, "2026-10-28");
+    // Each child process saves 20 todos through this module.
     const script = path.join(path.dirname(file), "writer.mts");
     const memory = pathToFileURL(path.resolve(import.meta.dirname, "../agent/memory.ts")).href;
     writeFileSync(
       script,
-      `const { savePlan } = await import(${JSON.stringify(memory)});
+      `const { saveTodo } = await import(${JSON.stringify(memory)});
        const [file, prefix] = process.argv.slice(2);
-       for (let i = 1; i <= 20; i++) savePlan(file, prefix + " " + i, i, "2026-10-29");`,
+       for (let i = 1; i <= 20; i++) saveTodo(file, prefix + " " + i, i, "2026-10-29");`,
     );
     const run = (prefix: string) =>
       new Promise<number | null>((resolve) => {
@@ -140,13 +141,13 @@ describe("connections and transactions", () => {
         }).on("exit", resolve);
       });
     expect(await Promise.all([run("A"), run("B")])).toEqual([0, 0]);
-    const plans = loadPlans(file);
-    expect(plans).toHaveLength(41);
-    expect(plans[0]).toEqual({ project: "Existing", minutes: 15, date: "2026-10-28" });
+    const todos = loadTodos(file);
+    expect(todos).toHaveLength(41);
+    expect(todos[0]).toEqual({ project: "Existing", minutes: 15, date: "2026-10-28" });
   }, 30_000);
 });
 
-describe("old JSON plans", () => {
+describe("old JSON and study plan files", () => {
   it("are ignored: the database starts empty next to a JSON file", () => {
     const dataDir = tempDir();
     const config = { dataDir } as AppConfig;
@@ -154,11 +155,11 @@ describe("old JSON plans", () => {
       path.join(dataDir, "study_plans.json"),
       '[{"project": "Python", "minutes": 60, "date": "2026-10-29"}]',
     );
-    expect(plansDatabase(config)).toBe(path.join(dataDir, "study_plans.sqlite"));
-    expect(loadPlans(plansDatabase(config))).toEqual([]);
+    expect(todosDatabase(config)).toBe(path.join(dataDir, "todos.sqlite"));
+    expect(loadTodos(todosDatabase(config))).toEqual([]);
     writeFileSync(path.join(dataDir, "study_plans.json"), "not json");
-    savePlan(plansDatabase(config), "English", 30, "2026-10-29");
-    expect(loadPlans(plansDatabase(config))).toEqual([
+    saveTodo(todosDatabase(config), "English", 30, "2026-10-29");
+    expect(loadTodos(todosDatabase(config))).toEqual([
       { project: "English", minutes: 30, date: "2026-10-29" },
     ]);
   });

@@ -9,6 +9,9 @@ import { toServerSentEvents } from "./sse.js";
 import { toAnthropicMessage, toChatCompletion } from "./translate.js";
 import type { AnthropicRequest, ChatCompletion } from "./types.js";
 
+/** Told about the tool calls of each model reply before Claude Code receives it. */
+export type ToolCallObserver = (calls: readonly { id: string; name: string }[]) => void;
+
 /** Anthropic error types for upstream HTTP statuses; Claude Code retries on some. */
 function errorType(status: number): string {
   if (status === 401) return "authentication_error";
@@ -42,9 +45,13 @@ function readBody(request: IncomingMessage): Promise<string> {
   });
 }
 
-/** Start the bridge on a free loopback port. */
+/**
+ * Start the bridge on a free loopback port. `onToolCalls` sees every reply that
+ * requests tools, before Claude Code does (see agent/tool-batches.ts).
+ */
 export async function startModelBridge(
   settings: ModelConfig,
+  onToolCalls: ToolCallObserver = () => {},
   fetchImpl: typeof fetch = fetch,
 ): Promise<ModelBridge> {
   const token = randomBytes(24).toString("hex");
@@ -96,6 +103,12 @@ export async function startModelBridge(
       return;
     }
     const message = toAnthropicMessage((await upstream.json()) as ChatCompletion, body.model);
+    const calls = message.content.flatMap((block) =>
+      block.type === "tool_use" ? [{ id: block.id, name: block.name }] : [],
+    );
+    if (calls.length > 0) {
+      onToolCalls(calls);
+    }
     if (body.stream) {
       // Groq is called without streaming, so the whole answer is sent at once as
       // the complete Anthropic event sequence.
@@ -108,11 +121,19 @@ export async function startModelBridge(
 
   const server = createServer((request, response) => {
     handle(request, response).catch((error: unknown) => {
-      // A timeout or network failure reaching Groq; Claude Code sees an API error.
+      // A timeout (504) or network failure (502) reaching Groq; Claude Code
+      // sees an API error, retries it like a server error, and the console
+      // explains it by its status.
       if (!response.headersSent) {
-        sendJson(response, 502, {
+        const timedOut = (error as Error).name === "TimeoutError";
+        sendJson(response, timedOut ? 504 : 502, {
           type: "error",
-          error: { type: "api_error", message: `Groq request failed: ${(error as Error).message}` },
+          error: {
+            type: "api_error",
+            message: timedOut
+              ? `Groq request timed out after ${settings.timeoutMs} ms.`
+              : `Groq request failed: ${(error as Error).message}`,
+          },
         });
       } else {
         response.end();
